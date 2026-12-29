@@ -1,5 +1,5 @@
 #!/bin/bash
-sudo apt-get install -y libacl1-dev libaio-dev libattr1-dev libcap-ng-dev libcurl4-gnutls-dev libepoxy-dev libfdt-dev libgbm-dev libgnutls28-dev libiscsi-dev libjpeg-dev libnuma-dev libpci-dev libpixman-1-dev libproxmox-backup-qemu0-dev librbd-dev libsdl1.2-dev libseccomp-dev libslirp-dev libspice-protocol-dev libspice-server-dev libsystemd-dev liburing-dev libusb-1.0-0-dev libusbredirparser-dev libvirglrenderer-dev meson python3-sphinx python3-sphinx-rtd-theme quilt xfslibs-dev
+apt-get install -y libacl1-dev libaio-dev libattr1-dev libcap-ng-dev libcurl4-gnutls-dev libepoxy-dev libfdt-dev libgbm-dev libgnutls28-dev libiscsi-dev libjpeg-dev libnuma-dev libpci-dev libpixman-1-dev libproxmox-backup-qemu0-dev librbd-dev libsdl1.2-dev libseccomp-dev libslirp-dev libspice-protocol-dev libspice-server-dev libsystemd-dev liburing-dev libusb-1.0-0-dev libusbredirparser-dev libvirglrenderer-dev meson patch python3-sphinx python3-sphinx-rtd-theme quilt xfslibs-dev
 ls
 df -h
 git clone git://git.proxmox.com/git/pve-qemu.git
@@ -9,17 +9,20 @@ git reset --hard 242e15da9cbdf3e5b64f0ea9a4719dca99a0f2c3
 # pve9 11.0.0-4
 #git reset --hard f72b7ffaa3d401e09dd03fdea968d6b23c339555
 sudo apt install devscripts -y
-yes | sudo mk-build-deps --install
+yes | mk-build-deps --install
 git submodule update --init --recursive
 #cp ../ACPI-SMBIOS.patch qemu/
 #cd qemu
 #patch -p1 < ACPI-SMBIOS.patch
 #cd ..
-cp ../sedPatch-pve-qemu-kvm11-anti-dection.sh qemu/
+cp ../sedPatch-pve-qemu-kvm11-anti-dection-amd.sh qemu/
 cd qemu
 meson subprojects download
-chmod +x sedPatch-pve-qemu-kvm11-anti-dection.sh
-bash sedPatch-pve-qemu-kvm11-anti-dection.sh
+chmod +x sedPatch-pve-qemu-kvm11-anti-dection-amd.sh
+bash sedPatch-pve-qemu-kvm11-anti-dection-amd.sh
+patch -p1 < ../../qemu-acpi-pci-hardening.patch || {
+    exit 1
+}
 cp ../../smbios.h include/hw/firmware/smbios.h
 cp ../../smbios.c hw/smbios/smbios.c
 cp ../../bootsplash.jpg pc-bios/bootsplash.jpg # modify seabios bootsplash.jpg
