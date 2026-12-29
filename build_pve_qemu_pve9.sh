@@ -23,7 +23,6 @@ cp ../../bootsplash.jpg pc-bios/bootsplash.jpg # modify seabios bootsplash.jpg
 sed -i "s/vgabios.bin/vgabios.bin',\n\t'bootsplash.jpg/g" pc-bios/meson.build # modify seabios bootsplash.jpg
 sed -i 's/current_machine->boot_config.splash;/"\/usr\/share\/kvm\/bootsplash.jpg";/g' hw/nvram/fw_cfg.c # modify seabios bootsplash.jpg
 sed -i 's/!object_dynamic_cast/object_dynamic_cast/g' hw/vfio/igd.c
-
 # === 集成 RTL8125 2.5GbE 网卡模拟 ===
 if [ ! -f "../../rtl8125.c" ]; then
     exit 1
