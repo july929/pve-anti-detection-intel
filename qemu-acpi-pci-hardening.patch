@@ -15,7 +15,7 @@ index 50133e4b8..5921f071c 100644
      }
  
      /* Hypervisor Vendor Identity */
--    build_append_padded_str(tbl, "AMD", 8, '\0');
+-    build_append_padded_str(tbl, "Intel", 8, '\0');
 +    build_append_int_noprefix(tbl, 0, 8);
  
      /* TODO: extra fields need to be added to support revisions above rev6 */
@@ -89,7 +89,7 @@ index 87162ff2c..d9ce3bbf8 100644
      /* device present, functioning, decoding, not shown in UI */
      aml_append(dev, aml_name_decl("_STA", aml_int(0xB)));
      crs = aml_resource_template();
-@@ -699,6 +699,89 @@ void build_append_pcihp_resources(Aml *scope /* \\_SB.PCI0 */,
+@@ -699,6 +699,86 @@ void build_append_pcihp_resources(Aml *scope /* \\_SB.PCI0 */,
      aml_append(scope, dev);
  }
  
@@ -176,7 +176,7 @@ index 87162ff2c..d9ce3bbf8 100644
  bool build_append_notification_callback(Aml *parent_scope, const PCIBus *bus)
  {
      Aml *method;
-@@ -708,7 +791,9 @@ bool build_append_notification_callback(Aml *parent_scope, const PCIBus *bus)
+@@ -708,7 +788,9 @@ bool build_append_notification_callback(Aml *parent_scope, const PCIBus *bus)
      GQueue *pcnt_bus_list = g_queue_new();
  
      QLIST_FOREACH(sec, &bus->child, sibling) {
@@ -187,7 +187,7 @@ index 87162ff2c..d9ce3bbf8 100644
          if (pci_bus_is_root(sec)) {
              continue;
          }
-@@ -747,7 +832,9 @@ bool build_append_notification_callback(Aml *parent_scope, const PCIBus *bus)
+@@ -747,7 +829,9 @@ bool build_append_notification_callback(Aml *parent_scope, const PCIBus *bus)
  
      /* Notify about child bus events in any case */
      while ((sec = g_queue_pop_head(pcnt_bus_list))) {
@@ -198,7 +198,7 @@ index 87162ff2c..d9ce3bbf8 100644
      }
  
      aml_append(parent_scope, method);
-@@ -802,9 +889,11 @@ static void build_append_pcihp_notify_entry(Aml *method, int slot)
+@@ -802,9 +886,11 @@ static void build_append_pcihp_notify_entry(Aml *method, int slot)
  {
      Aml *if_ctx;
      int32_t devfn = PCI_DEVFN(slot, 0);
@@ -211,7 +211,7 @@ index 87162ff2c..d9ce3bbf8 100644
      aml_append(method, if_ctx);
  }
  
-@@ -867,10 +956,12 @@ void build_append_pcihp_slots(Aml *parent_scope, PCIBus *bus)
+@@ -867,10 +953,12 @@ void build_append_pcihp_slots(Aml *parent_scope, PCIBus *bus)
              continue;
          }
  
@@ -226,7 +226,7 @@ index 87162ff2c..d9ce3bbf8 100644
              aml_append(dev, aml_name_decl("_ADR", aml_int(adr)));
          }
  
-@@ -912,7 +1003,11 @@ void build_append_pci_bus_devices(Aml *parent_scope, PCIBus *bus)
+@@ -912,7 +1000,11 @@ void build_append_pci_bus_devices(Aml *parent_scope, PCIBus *bus)
          }
  
          /* start to compose PCI device descriptor */
