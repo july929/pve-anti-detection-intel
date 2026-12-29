@@ -96,7 +96,9 @@ index 87162ff2c..d9ce3bbf8 100644
 +/*
 + * Helper to generate "Real Hardware" looking ACPI names.
 + * This removes the "S<hex>" signature and ensures unique naming
-+ * for multifunction devices.
++ * for multifunction devices.  Names are chosen to match the
++ * conventions used by Intel ICH/PCH platforms so firmware and
++ * OS drivers see the familiar GFX0/HDEF/XHC1/SAT0/LPCB layout.
 + */
 +static void get_mimic_pci_name(char *name, int devfn) {
 +    int slot = PCI_SLOT(devfn);
@@ -104,57 +106,57 @@ index 87162ff2c..d9ce3bbf8 100644
 +
 +    switch (slot) {
 +        case 0:
-+            // Host Bridge is almost always Slot 0, Function 0 (and also bus 0 but we cant access bus number in this context)
++            /* Host Bridge: Intel MCH (Memory Controller Hub) */
 +            if (func == 0) sprintf(name, "MCHC");
 +            else sprintf(name, "H%X", func);
 +            break;
 +
 +        case 2:
-+            // Slot 2: Graphics + associated HDMI Audio
-+            if (func == 0) sprintf(name, "GFX0");      // Primary GPU
-+            else if (func == 1) sprintf(name, "HDAU"); // HDMI Audio
-+            else sprintf(name, "GFX%X", func);         // Fallback uniqueness
++            /* Slot 2: Intel integrated graphics + HDMI audio */
++            if (func == 0) sprintf(name, "GFX0");
++            else if (func == 1) sprintf(name, "HDAU");
++            else sprintf(name, "GFX%X", func);
 +            break;
 +
 +        case 3:
-+            // Slot 3: Network
++            /* Slot 3: Intel Gigabit LAN */
 +            if (func == 0) sprintf(name, "GLAN");
 +            else sprintf(name, "NET%X", func);
 +            break;
 +
 +        case 4:
-+            // Slot 4: Multimedia / Audio
++            /* Slot 4: Intel HD Audio */
 +            if (func == 0) sprintf(name, "HDEF");
 +            else sprintf(name, "MM%02X", func);
 +            break;
 +
 +        case 5:
-+            // Slot 5: USB XHCI (QEMU default often)
++            /* Slot 5: Intel XHCI (PCH USB 3.0) */
 +            if (func == 0) sprintf(name, "XHC1");
 +            else sprintf(name, "XHC%X", func + 1);
 +            break;
 +
 +        case 6:
-+            // Slot 6: SATA (AHCI)
++            /* Slot 6: Intel SATA (AHCI) */
 +            if (func == 0) sprintf(name, "SAT0");
 +            else sprintf(name, "SAT%X", func);
 +            break;
 +
 +        case 29:
-+            // Slot 29 (0x1D): ICH9 USB, UHCI at functions 0-2 and EHCI at 7
++            /* Slot 29 (0x1D): ICH9 USB, UHCI 0-2 + EHCI 7 */
 +            if (func == 7) sprintf(name, "EHC1");
 +            else sprintf(name, "UHC%X", func + 1);
 +            break;
 +
 +        case 20:
-+            // Slot 20 (0x14): SMBus / SATA 2; the q35 LPC bridge is 1f.0
-+            if (func == 2) sprintf(name, "SATA");      // 2nd SATA; slot 6 owns SAT0-SAT7
-+            else if (func == 3) sprintf(name, "SBUS"); // SMBus
-+            else sprintf(name, "S20%X", func);         // Fallback
++            /* Slot 20 (0x14): PCH SMBus / secondary SATA */
++            if (func == 2) sprintf(name, "SATA");
++            else if (func == 3) sprintf(name, "SBUS");
++            else sprintf(name, "S20%X", func);
 +            break;
 +
 +        case 31:
-+            // Slot 31 (0x1F): the ICH9 LPC bridge, named as 03-pci-ids' PIRQ field expects
++            /* Slot 31 (0x1F): Intel LPC/eSPI bridge */
 +            if (func == 0) {
 +                sprintf(name, "LPCB");
 +                break;
@@ -162,14 +164,9 @@ index 87162ff2c..d9ce3bbf8 100644
 +            /* fall through */
 +        default:
 +            /*
-+             * For generic slots, we use "RP" (Root Port) + devfn (Hex).
-+             *
-+             * Why 'devfn' and not 'slot'?
-+             * - Slot 10, Func 0 (devfn 0x50) -> RP50
-+             * - Slot 10, Func 1 (devfn 0x51) -> RP51
-+             *
-+             * This guarantees ACPI uniqueness for multifunction devices
-+             * while completely breaking the "S" + hex signature.
++             * Generic PCIe Root Ports on Intel PCH are named
++             * RPxx (RP01..RPxx) or PEGxx; using devfn keeps
++             * multifunction devices unique.
 +             */
 +            sprintf(name, "RP%02X", devfn);
 +            break;
@@ -318,7 +315,7 @@ index d38151a97..699cd5a3c 100644
      k->realize = intel_hda_realize;
      k->exit = intel_hda_exit;
 -    k->vendor_id = PCI_VENDOR_ID_INTEL;
-+    k->vendor_id = PCI_VENDOR_ID_AMD;
++    k->vendor_id = PCI_VENDOR_ID_INTEL;
      k->class_id = PCI_CLASS_MULTIMEDIA_HD_AUDIO;
      device_class_set_legacy_reset(dc, intel_hda_reset);
      dc->vmsd = &vmstate_intel_hda;
@@ -328,7 +325,7 @@ index d38151a97..699cd5a3c 100644
  
 -    k->device_id = 0x51c8;
 -    k->revision = 1;
-+    k->device_id = 0x15e3; /* AMD Family 17h HD Audio Controller */
++    k->device_id = 0x2668; /* Intel 82801FB/FBM HD Audio (ICH6) */
 +    k->revision = 0;
      set_bit(DEVICE_CATEGORY_SOUND, dc->categories);
      dc->desc = "Intel HD Audio Controller (ich6)";
@@ -339,7 +336,7 @@ index d38151a97..699cd5a3c 100644
  
 -    k->device_id = 0x51c8;
 -    k->revision = 3;
-+    k->device_id = 0x15e3; /* AMD Family 17h HD Audio Controller */
++    k->device_id = 0x293e; /* Intel 82801IB/IR/IH HD Audio (ICH9) */
 +    k->revision = 0;
      set_bit(DEVICE_CATEGORY_SOUND, dc->categories);
      dc->desc = "Intel HD Audio Controller (ich9)";
@@ -703,7 +700,7 @@ index 71fe6b5e1..755c9d844 100644
  /* Global System Interrupts */
  
 -#define ACPI_BUILD_PCI_IRQS ((1<<5) | (1<<9) | (1<<10) | (1<<11))
-+#define ACPI_BUILD_PCI_IRQS ((1<<4) | (1<<5) | (1<<6) | (1<<10) | (1<<11) | (1<<14) | (1<<15))
++#define ACPI_BUILD_PCI_IRQS ((1<<5) | (1<<9) | (1<<10) | (1<<11))
  
  typedef struct GSIState {
      qemu_irq i8259_irq[ISA_NUM_IRQS];
@@ -718,25 +715,25 @@ index f2448e941..98f55cce1 100644
 -#define PCI_VENDOR_ID_REDHAT             0x1b36
 -#define PCI_DEVICE_ID_REDHAT_BRIDGE      0x0001
 -#define PCI_DEVICE_ID_REDHAT_SERIAL      0x0002
-+#define PCI_VENDOR_ID_REDHAT             0x1022 // "Red Hat, Inc." | AMD Vendor ID Replacement from 0x1b36
-+#define PCI_DEVICE_ID_REDHAT_BRIDGE      0x57a3 // "QEMU PCI-PCI bridge" | AMD Device ID Replacement from 0x0001 | hw/pci-bridge/pci_bridge_dev.c
-+#define PCI_DEVICE_ID_REDHAT_SERIAL      0x0002 // TODO: find device_id | AMD Device ID Replacement from 0x???? | hw/char/serial-pci.c
++#define PCI_VENDOR_ID_REDHAT             0x8086 // "Red Hat, Inc." | Intel Vendor ID Replacement from 0x1b36
++#define PCI_DEVICE_ID_REDHAT_BRIDGE      0x244e // "QEMU PCI-PCI bridge" | Intel 82801 PCI Bridge (ICH6-ICH10) Replacement from 0x0001 | hw/pci-bridge/pci_bridge_dev.c
++#define PCI_DEVICE_ID_REDHAT_SERIAL      0x0002 // TODO: no direct Intel PCI-serial equivalent | Intel Device ID Replacement from 0x???? | hw/char/serial-pci.c
  #define PCI_DEVICE_ID_REDHAT_SERIAL2     0x0003
  #define PCI_DEVICE_ID_REDHAT_SERIAL4     0x0004
  #define PCI_DEVICE_ID_REDHAT_TEST        0x0005
  #define PCI_DEVICE_ID_REDHAT_ROCKER      0x0006
  #define PCI_DEVICE_ID_REDHAT_SDHCI       0x0007
 -#define PCI_DEVICE_ID_REDHAT_PCIE_HOST   0x0008
-+#define PCI_DEVICE_ID_REDHAT_PCIE_HOST   0x1482 // "QEMU PCIe Host bridge" | AMD Device ID Replacement from 0x0008 | hw/pci-host/gpex.c
++#define PCI_DEVICE_ID_REDHAT_PCIE_HOST   0x29c0 // "QEMU PCIe Host bridge" | Intel 82G33/G31/P35/P31 DRAM Controller (Q35 MCH) Replacement from 0x0008 | hw/pci-host/gpex.c
  #define PCI_DEVICE_ID_REDHAT_PXB         0x0009
  #define PCI_DEVICE_ID_REDHAT_BRIDGE_SEAT 0x000a
  #define PCI_DEVICE_ID_REDHAT_PXB_PCIE    0x000b
 -#define PCI_DEVICE_ID_REDHAT_PCIE_RP     0x000c
 -#define PCI_DEVICE_ID_REDHAT_XHCI        0x000d
 -#define PCI_DEVICE_ID_REDHAT_PCIE_BRIDGE 0x000e
-+#define PCI_DEVICE_ID_REDHAT_PCIE_RP     0x1483 // "QEMU PCIe Root Port" | AMD Device ID Replacement from 0x000c | hw/pci-bridge/gen_pcie_root_port.c
-+#define PCI_DEVICE_ID_REDHAT_XHCI        0x149c // "QEMU XHCI Host Controller" | AMD Device ID Replacement from 0x000d | hw/usb/hcd-xhci-pci.c
-+#define PCI_DEVICE_ID_REDHAT_PCIE_BRIDGE 0x57ad // "Red Hat, Device ID: 000E" | AMD Device ID Replacement from 0x000e | hw/pci-bridge/pcie_pci_bridge.c
++#define PCI_DEVICE_ID_REDHAT_PCIE_RP     0xa110 // "QEMU PCIe Root Port" | Intel 100 Series/C230 Series PCIe Root Port Replacement from 0x000c | hw/pci-bridge/gen_pcie_root_port.c
++#define PCI_DEVICE_ID_REDHAT_XHCI        0xa12f // "QEMU XHCI Host Controller" | Intel 100 Series/C230 Series USB 3.0 xHCI Controller Replacement from 0x000d | hw/usb/hcd-xhci-pci.c
++#define PCI_DEVICE_ID_REDHAT_PCIE_BRIDGE 0x2e29 // "Red Hat, Device ID: 000E" | Intel 4 Series PCIe Bridge Replacement from 0x000e | hw/pci-bridge/pcie_pci_bridge.c
  #define PCI_DEVICE_ID_REDHAT_MDPY        0x000f
  #define PCI_DEVICE_ID_REDHAT_NVME        0x0010
  #define PCI_DEVICE_ID_REDHAT_PVPANIC     0x0011
