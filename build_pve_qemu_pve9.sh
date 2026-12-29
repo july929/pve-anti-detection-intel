@@ -33,20 +33,22 @@ cp ../../rtl8125.c hw/net/rtl8125.c
     sed -i 's|#include "hw/core/qdev-properties.h"|#include "hw/qdev-properties.h"|' hw/net/rtl8125.c
 [ ! -f include/hw/pci/pci_device.h ] && \
     sed -i 's|#include "hw/pci/pci_device.h"|#include "hw/pci/pci.h"|' hw/net/rtl8125.c
+
 MESON_SS=$(grep -oE '(system_ss|softmmu_ss)' hw/net/meson.build | head -1)
 [ -z "$MESON_SS" ] && MESON_SS=system_ss
+
 if ! grep -q "rtl8125.c" hw/net/meson.build; then
-    sed -i "/rtl8139\.c')/a ${MESON_SS}.add(when: 'CONFIG_RTL8125_PCI', if_true: files('rtl8125.c'))" hw/net/meson.build
+    sed -i "/rtl8139\.c')/a ${MESON_SS}.add(when: 'CONFIG_RTL8125_PCI_EXPRESS', if_true: files('rtl8125.c'))" hw/net/meson.build
     echo "  meson.build: 已插入 ${MESON_SS}.add(...rtl8125.c...)"
 fi
-if ! grep -q "config RTL8125_PCI" hw/net/Kconfig; then
+
+if ! grep -q "config RTL8125_PCI_EXPRESS" hw/net/Kconfig; then
     cat >> hw/net/Kconfig <<'KCONFIG_EOF'
 
-config RTL8125_PCI
+config RTL8125_PCI_EXPRESS
     bool
-    default y if PCI_DEVICES
-    depends on PCI
-    select NET_TX_PKT
+    default y if PCI_DEVICES || PCIE_DEVICES
+    depends on PCI_EXPRESS && MSI_NONBROKEN
 KCONFIG_EOF
 fi
 git add -N hw/net/rtl8125.c
