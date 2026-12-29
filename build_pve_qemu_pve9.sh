@@ -6,8 +6,6 @@ git clone git://git.proxmox.com/git/pve-qemu.git
 cd pve-qemu
 # pve9 11.1.3-4
 git reset --hard 242e15da9cbdf3e5b64f0ea9a4719dca99a0f2c3
-# pve9 11.0.0-4
-#git reset --hard f72b7ffaa3d401e09dd03fdea968d6b23c339555
 sudo apt install devscripts -y
 yes | mk-build-deps --install
 git submodule update --init --recursive
