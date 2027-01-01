@@ -1,24 +1,99 @@
 --- a/target/i386/kvm/kvm.c
 +++ b/target/i386/kvm/kvm.c
-@@ -2218,6 +2218,59 @@
+@@ -2215,9 +2215,144 @@
+         kvm_init_pmu_info_intel(cpuid);
+     } else if (IS_AMD_CPU(env)) {
+         kvm_init_pmu_info_amd(cpuid, cpu);
++    }
++}
++
++static struct kvm_cpuid_entry2 *
++strong_cpuid_get_or_add(struct kvm_cpuid2 *cpuid, uint32_t function)
++{
++    struct kvm_cpuid_entry2 *c;
++
++    c = cpuid_find_entry(cpuid, function, 0);
++    if (c) {
++        return c;
      }
++    if (cpuid->nent >= KVM_MAX_CPUID_ENTRIES) {
++        return NULL;
++    }
++
++    c = &cpuid->entries[cpuid->nent++];
++    memset(c, 0, sizeof(*c));
++    c->function = function;
++    return c;
  }
  
-+/*
-+ * AICodo Strong exposes host CPU power/thermal capabilities that KVM would
-+ * otherwise filter out, and adds the Intel-style dynamic-frequency CPUID bits
-+ * Windows uses for Task Manager.  Unlike AICodo's Strong build, SVM is left
-+ * visible here so the guest can use nested virtualization (Hyper-V/WHPX and
-+ * emulators).  Apply this only to the final KVM CPUID table.
-+ */
-+static void strong_adjust_guest_cpuid(X86CPU *cpu, struct kvm_cpuid2 *cpuid)
++static void strong_adjust_intel_guest_cpuid(X86CPU *cpu,
++                                            struct kvm_cpuid2 *cpuid)
++{
++    struct kvm_cpuid_entry2 *c;
++    uint32_t max_basic;
++
++    /* CPUID.1: EIST/TM2 and ACPI/TM are used by Windows for frequency data. */
++    c = cpuid_find_entry(cpuid, 1, 0);
++    if (c) {
++        c->ecx |= CPUID_EXT_EST | CPUID_EXT_TM2;
++        c->edx |= CPUID_ACPI | CPUID_TM;
++    }
++
++    /* CPUID.6: thermal/power capabilities advertised by Strong on Intel. */
++    c = strong_cpuid_get_or_add(cpuid, 6);
++    if (c) {
++        c->eax |= 0x5f8ff3U;
++        c->ebx = 2U;
++        c->ecx = 9U;
++        c->edx = 0U;
++    }
++
++    /* CPUID.7.0: Strong additionally exposes RDT-A to Intel guests. */
++    c = cpuid_find_entry(cpuid, 7, 0);
++    if (c) {
++        c->edx |= 1U << 15;
++    }
++
++    c = cpuid_find_entry(cpuid, 0, 0);
++    max_basic = c ? c->eax : 0;
++
++    /*
++     * Strong adds the Intel frequency leaves even though stock QEMU omits
++     * them.  CPUID.15H describes a 38.4 MHz crystal with a 136/2 ratio.
++     * Respect the guest's maximum basic CPUID leaf.
++     */
++    if (max_basic >= 0x15) {
++        c = strong_cpuid_get_or_add(cpuid, 0x15);
++        if (c) {
++            c->eax = 2U;
++            c->ebx = 136U;
++            c->ecx = 38400000U;
++            c->edx = 0U;
++        }
++    }
++
++    /*
++     * CPUID.16H reports the base frequency from the vCPU TSC rate and the
++     * maximum frequency Strong advertises for Intel.  Windows monitoring
++     * paths use these leaves in addition to the CPUID.1/6 capability bits.
++     */
++    if (max_basic >= 0x16) {
++        c = strong_cpuid_get_or_add(cpuid, 0x16);
++        if (c) {
++            c->eax = cpu->env.tsc_khz > 0 ?
++                     (uint32_t)(cpu->env.tsc_khz / 1000) : 0U;
++            c->ebx = 6500U;
++            c->ecx = 100U;
++            c->edx = 0U;
++        }
++    }
++}
++
++static void strong_adjust_amd_guest_cpuid(X86CPU *cpu,
++                                          struct kvm_cpuid2 *cpuid)
 +{
 +    struct kvm_cpuid_entry2 *c;
 +    uint32_t eax, ebx, ecx, edx;
-+
-+    if (!IS_AMD_CPU(&cpu->env)) {
-+        return;
-+    }
 +
 +    c = cpuid_find_entry(cpuid, 1, 0);
 +    if (c) {
@@ -57,15 +132,26 @@
 +    }
 +}
 +
++static void strong_adjust_guest_cpuid(X86CPU *cpu,
++                                      struct kvm_cpuid2 *cpuid)
++{
++    if (IS_INTEL_CPU(&cpu->env)) {
++        strong_adjust_intel_guest_cpuid(cpu, cpuid);
++    } else if (IS_AMD_CPU(&cpu->env)) {
++        strong_adjust_amd_guest_cpuid(cpu, cpuid);
++    }
++}
++
  int kvm_arch_init_vcpu(CPUState *cs)
  {
      struct {
-@@ -2496,6 +2549,8 @@
-         c->eax = MAX(c->eax, KVM_CPUID_SIGNATURE | 0x10);
-     }
- 
-+    strong_adjust_guest_cpuid(cpu, &cpuid_data.cpuid);
-+
+@@ -2408,6 +2543,9 @@
+     cpuid_i = kvm_x86_build_cpuid(env, cpuid_data.entries, cpuid_i);
      cpuid_data.cpuid.nent = cpuid_i;
  
-     cpuid_data.cpuid.padding = 0;
++    strong_adjust_guest_cpuid(cpu, &cpuid_data.cpuid);
++    cpuid_i = cpuid_data.cpuid.nent;
++
+     kvm_init_pmu_info(&cpuid_data.cpuid, cpu);
+ 
+     if (x86_cpu_family(env->cpuid_version) >= 6
