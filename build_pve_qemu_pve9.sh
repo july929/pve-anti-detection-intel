@@ -12,9 +12,22 @@ git submodule update --init --recursive
 cp ../sedPatch-pve-qemu-kvm11-anti-dection-intel.sh qemu/
 cd qemu
 meson subprojects download
+# === 集成 清除QEMU虚拟机特征，如QEMU字段、ID、Intel风格补丁 ===
 chmod +x sedPatch-pve-qemu-kvm11-anti-dection-intel.sh
 bash sedPatch-pve-qemu-kvm11-anti-dection-intel.sh
+
+# === 集成 ACPI 强化补丁 ===
 patch -p1 < ../../qemu-acpi-pci-hardening.patch || {
+    exit 1
+}
+
+# === 集成 CPUID 策略补丁 ===
+if [ ! -f "../../qemu-cpuid.patch" ]; then
+    echo "错误: 缺少 CPUID 补丁 ../../qemu-cpuid.patch" >&2
+    exit 1
+fi
+patch -p1 < ../../qemu-cpuid.patch || {
+    echo "错误: CPUID 补丁应用失败" >&2
     exit 1
 }
 cp ../../smbios.h include/hw/firmware/smbios.h
@@ -23,7 +36,7 @@ cp ../../bootsplash.jpg pc-bios/bootsplash.jpg # modify seabios bootsplash.jpg
 sed -i "s/vgabios.bin/vgabios.bin',\n\t'bootsplash.jpg/g" pc-bios/meson.build # modify seabios bootsplash.jpg
 sed -i 's/current_machine->boot_config.splash;/"\/usr\/share\/kvm\/bootsplash.jpg";/g' hw/nvram/fw_cfg.c # modify seabios bootsplash.jpg
 sed -i 's/!object_dynamic_cast/object_dynamic_cast/g' hw/vfio/igd.c
-# === 集成 RTL8125 2.5GbE 网卡模拟 ===
+# === 集成 RTL8125 2.5GbE网卡补丁 ===
 if [ ! -f "../../rtl8125.c" ]; then
     exit 1
 fi
@@ -50,6 +63,36 @@ config RTL8125_PCI_EXPRESS
     depends on PCI_EXPRESS && MSI_NONBROKEN
 KCONFIG_EOF
 fi
+# === 集成 host-sensors 主板温度设备 ===
+if [ ! -f "../../host-sensors.c" ]; then
+    echo "错误: 缺少 host-sensors.c" >&2
+    exit 1
+fi
+cp ../../host-sensors.c hw/misc/host-sensors.c
+# 兼容旧版 QEMU 的 qdev-properties.h 头文件位置。
+if [ ! -f include/hw/core/qdev-properties.h ] && \
+   [ -f include/hw/qdev-properties.h ]; then
+    sed -i 's|#include "hw/core/qdev-properties.h"|#include "hw/qdev-properties.h"|' \
+        hw/misc/host-sensors.c
+fi
+
+if ! grep -q "host-sensors.c" hw/misc/meson.build; then
+    printf "\nsystem_ss.add(when: 'CONFIG_HOST_SENSORS', if_true: files('host-sensors.c'))\n" \
+        >> hw/misc/meson.build
+    echo "  meson.build: 已加入 host-sensors.c"
+fi
+
+if ! grep -q "^config HOST_SENSORS$" hw/misc/Kconfig; then
+    cat >> hw/misc/Kconfig <<'KCONFIG_EOF'
+
+config HOST_SENSORS
+    bool
+    default y if ISA_BUS
+    depends on ISA_BUS
+KCONFIG_EOF
+fi
+
+git add -N hw/misc/host-sensors.c
 git add -N hw/net/rtl8125.c
 git diff --submodule=diff > qemu-autoGenPatch.patch
 cp qemu-autoGenPatch.patch ../
