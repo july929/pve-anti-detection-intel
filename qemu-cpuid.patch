@@ -1,0 +1,71 @@
+--- a/target/i386/kvm/kvm.c
++++ b/target/i386/kvm/kvm.c
+@@ -2218,6 +2218,59 @@
+     }
+ }
+ 
++/*
++ * AICodo Strong exposes host CPU power/thermal capabilities that KVM would
++ * otherwise filter out, and adds the Intel-style dynamic-frequency CPUID bits
++ * Windows uses for Task Manager.  Unlike AICodo's Strong build, SVM is left
++ * visible here so the guest can use nested virtualization (Hyper-V/WHPX and
++ * emulators).  Apply this only to the final KVM CPUID table.
++ */
++static void strong_adjust_guest_cpuid(X86CPU *cpu, struct kvm_cpuid2 *cpuid)
++{
++    struct kvm_cpuid_entry2 *c;
++    uint32_t eax, ebx, ecx, edx;
++
++    if (!IS_AMD_CPU(&cpu->env)) {
++        return;
++    }
++
++    c = cpuid_find_entry(cpuid, 1, 0);
++    if (c) {
++        c->ecx |= CPUID_EXT_EST | CPUID_EXT_TM2;
++        c->edx |= CPUID_ACPI | CPUID_TM;
++    }
++
++    c = cpuid_find_entry(cpuid, 6, 0);
++    if (c) {
++        host_cpuid(6, 0, &eax, &ebx, &ecx, &edx);
++        c->ecx = ecx;
++    }
++
++    c = cpuid_find_entry(cpuid, 7, 0);
++    if (c) {
++        host_cpuid(7, 0, &eax, &ebx, &ecx, &edx);
++        c->ebx = ebx;
++        c->edx = edx;
++        if (!(edx & CPUID_7_0_EDX_ARCH_CAPABILITIES)) {
++            /*
++             * The Strong guest masks ARCH_CAPABILITIES.  Some KVM builds
++             * still put MSR 0x10a in KVM_GET_MSR_INDEX_LIST; kvm_init_msrs()
++             * would then fail KVM_SET_MSRS because the guest CPUID advertises
++             * no such MSR.  Do not send the MSR in that case.
++             */
++            has_msr_arch_capabs = false;
++        }
++    }
++
++    /* Keep 0x80000001.ECX[SVM] set for nested virtualization. */
++
++    c = cpuid_find_entry(cpuid, 0x80000007, 0);
++    if (c) {
++        host_cpuid(0x80000007, 0, &eax, &ebx, &ecx, &edx);
++        c->edx = edx;
++    }
++}
++
+ int kvm_arch_init_vcpu(CPUState *cs)
+ {
+     struct {
+@@ -2496,6 +2549,8 @@
+         c->eax = MAX(c->eax, KVM_CPUID_SIGNATURE | 0x10);
+     }
+ 
++    strong_adjust_guest_cpuid(cpu, &cpuid_data.cpuid);
++
+     cpuid_data.cpuid.nent = cpuid_i;
+ 
+     cpuid_data.cpuid.padding = 0;
