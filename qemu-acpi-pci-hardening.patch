@@ -700,7 +700,7 @@ index 71fe6b5e1..755c9d844 100644
  /* Global System Interrupts */
  
 -#define ACPI_BUILD_PCI_IRQS ((1<<5) | (1<<9) | (1<<10) | (1<<11))
-+#define ACPI_BUILD_PCI_IRQS ((1<<5) | (1<<9) | (1<<10) | (1<<11))
++#define ACPI_BUILD_PCI_IRQS (1<<9)
  
  typedef struct GSIState {
      qemu_irq i8259_irq[ISA_NUM_IRQS];
