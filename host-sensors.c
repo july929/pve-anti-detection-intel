@@ -1,8 +1,12 @@
 /*
- * Read-only host CPU temperature bridge for the AMD sensor profile.
+ * Read-only host CPU temperature bridge.
  *
- * The device scans the host's k10temp (or zenpower) hwmon channels and exposes
- * the preferred Tdie/Tctl reading through a small ISA I/O port.  The matching
+ * Intel hosts are the primary target: the device scans coretemp's hwmon
+ * channels and prefers the package sensor ("Package id 0", or the older
+ * "Physical id 0" label).  Per-core and unrecognised channels are only used
+ * as fallbacks.  k10temp/zenpower remain supported for AMD hosts.
+ *
+ * The preferred reading is exposed through a small ISA I/O port.  The matching
  * SSDT reads that port from TZ00._TMP.  A missing reading is reported as
  * UINT32_MAX so the guest can fall back to a fixed temperature instead of
  * receiving an invalid ACPI value.
@@ -42,13 +46,44 @@ static char *host_sensors_read_text(const char *path)
     return g_strdup(g_strstrip(contents));
 }
 
+static int host_sensors_label_priority(const char *label)
+{
+    if (!label) {
+        return 0;
+    }
+
+    /*
+     * coretemp names a package sensor "Package id N" (older kernels use
+     * "Physical id N").  Package 0 is preferred for TZ00, with any other
+     * package accepted when package 0 is not present.
+     */
+    if (g_str_equal(label, "Package id 0") ||
+        g_str_equal(label, "Physical id 0")) {
+        return 100;
+    }
+    if (g_str_has_prefix(label, "Package id ") ||
+        g_str_has_prefix(label, "Physical id ")) {
+        return 80;
+    }
+
+    /* AMD fallbacks. */
+    if (g_str_equal(label, "Tdie")) {
+        return 70;
+    }
+    if (g_str_equal(label, "Tctl")) {
+        return 60;
+    }
+
+    return 0;
+}
+
 static char *host_sensors_find_channel(const char *hwmon_dir)
 {
     g_autoptr(GDir) dir = NULL;
     const char *entry;
-    char *tdie = NULL;
-    char *tctl = NULL;
-    char *first = NULL;
+    g_autofree char *first = NULL;
+    char *best = NULL;
+    int best_priority = 0;
 
     dir = g_dir_open(hwmon_dir, 0, NULL);
     if (!dir) {
@@ -60,6 +95,7 @@ static char *host_sensors_find_channel(const char *hwmon_dir)
         g_autofree char *label_path = NULL;
         g_autofree char *label = NULL;
         g_autofree char *base = NULL;
+        int priority;
 
         if (!g_str_has_prefix(entry, "temp") ||
             !g_str_has_suffix(entry, "_input")) {
@@ -71,30 +107,57 @@ static char *host_sensors_find_channel(const char *hwmon_dir)
         label_path = g_strdup_printf("%s/%s_label", hwmon_dir, base);
         label = host_sensors_read_text(label_path);
 
-        if (label && g_str_equal(label, "Tdie")) {
-            g_free(tdie);
-            tdie = g_strdup(input);
-        } else if (label && g_str_equal(label, "Tctl")) {
-            g_free(tctl);
-            tctl = g_strdup(input);
-        } else if (!first) {
+        if (!first) {
             first = g_strdup(input);
+        }
+
+        priority = host_sensors_label_priority(label);
+        if (priority > best_priority) {
+            g_free(best);
+            best = g_steal_pointer(&input);
+            best_priority = priority;
         }
     }
 
-    if (tdie) {
-        g_free(tctl);
-        g_free(first);
-        return tdie;
+    if (best) {
+        return best;
     }
-    if (tctl) {
-        g_free(first);
-        return tctl;
-    }
-    return first ? first : NULL;
+    return g_steal_pointer(&first);
 }
 
-static char *host_sensors_find_k10temp(void)
+static char *host_sensors_find_coretemp(void)
+{
+    g_autoptr(GDir) dir = NULL;
+    const char *entry;
+
+    dir = g_dir_open("/sys/class/hwmon", 0, NULL);
+    if (!dir) {
+        return NULL;
+    }
+
+    while ((entry = g_dir_read_name(dir)) != NULL) {
+        g_autofree char *hwmon_dir = NULL;
+        g_autofree char *name_path = NULL;
+        g_autofree char *name = NULL;
+        char *channel;
+
+        hwmon_dir = g_build_filename("/sys/class/hwmon", entry, NULL);
+        name_path = g_build_filename(hwmon_dir, "name", NULL);
+        name = host_sensors_read_text(name_path);
+        if (!name || !g_str_equal(name, "coretemp")) {
+            continue;
+        }
+
+        channel = host_sensors_find_channel(hwmon_dir);
+        if (channel) {
+            return channel;
+        }
+    }
+
+    return NULL;
+}
+
+static char *host_sensors_find_amd(void)
 {
     g_autoptr(GDir) dir = NULL;
     const char *entry;
@@ -130,6 +193,18 @@ static char *host_sensors_find_k10temp(void)
     }
 
     return zenpower;
+}
+
+static char *host_sensors_find_temp_path(void)
+{
+    char *path;
+
+    path = host_sensors_find_coretemp();
+    if (path) {
+        return path;
+    }
+
+    return host_sensors_find_amd();
 }
 
 static uint32_t host_sensors_read_millidegrees(HostSensorsState *s)
@@ -198,11 +273,13 @@ static void host_sensors_realize(DeviceState *dev, Error **errp)
     HostSensorsState *s = HOST_SENSORS(dev);
 
     if (!s->temp_path) {
-        s->temp_path = host_sensors_find_k10temp();
+        s->temp_path = host_sensors_find_temp_path();
     }
     if (!s->temp_path) {
-        warn_report("host-sensors: k10temp/zenpower temperature channel not "
-                    "found; guest will keep the SSDT fallback temperature");
+        warn_report("host-sensors: no supported CPU temperature channel found "
+                    "(Intel coretemp preferred; "
+                    "AMD k10temp/zenpower fallback); "
+                    "guest will keep the SSDT fallback temperature");
     }
 
     memory_region_init_io(&s->io, OBJECT(s), &host_sensors_io_ops, s,
@@ -229,7 +306,7 @@ static void host_sensors_class_init(ObjectClass *oc, const void *data)
 
     dc->realize = host_sensors_realize;
     dc->unrealize = host_sensors_unrealize;
-    dc->desc = "Read-only host k10temp temperature bridge";
+    dc->desc = "Read-only host CPU temperature bridge";
     device_class_set_props(dc, host_sensors_properties);
 }
 
